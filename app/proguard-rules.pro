@@ -3,6 +3,7 @@
 
 # Our code
 -keep class com.limelight.binding.input.evdev.* {*;}
+-keep class cloud.joganuvem.** {*;}
 
 # Moonlight common
 -keep class com.limelight.nvstream.jni.* {*;}

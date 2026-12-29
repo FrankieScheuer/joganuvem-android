@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="jn_bg">#09090D</color>
+    <color name="jn_bg_elevated">#12121C</color>
+    <color name="jn_card">#161623</color>
+    <color name="jn_card_glow">#22182A</color>
+    <color name="jn_stroke">#28283C</color>
+    <color name="jn_stroke_brand">#55FF5C8A</color>
+    <color name="jn_text">#F5F7FB</color>
+    <color name="jn_text_2">#A3ACC2</color>
+    <color name="jn_text_3">#6B7591</color>
+    <color name="jn_c1">#FFB867</color>
+    <color name="jn_c2">#FF5C8A</color>
+    <color name="jn_c3">#8B5CF6</color>
+    <color name="jn_ok">#34D399</color>
+    <color name="jn_warn">#FBBF24</color>
+    <color name="jn_err">#F87171</color>
+    <color name="jn_white">#FFFFFF</color>
+</resources>
