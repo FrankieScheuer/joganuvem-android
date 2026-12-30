@@ -32,6 +32,7 @@ import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.GameGestures;
 import com.limelight.ui.StreamView;
 import com.limelight.utils.Dialog;
+import cloud.joganuvem.JnLaunchOverlay;
 import com.limelight.utils.ServerHelper;
 import com.limelight.utils.ShortcutHelper;
 import com.limelight.utils.SpinnerDialog;
@@ -70,6 +71,7 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.View.OnGenericMotionListener;
 import android.view.View.OnSystemUiVisibilityChangeListener;
 import android.view.View.OnTouchListener;
@@ -118,7 +120,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private SharedPreferences tombstonePrefs;
 
     private NvConnection conn;
-    private SpinnerDialog spinner;
+    private JnLaunchOverlay launchOverlay;
     private boolean displayedFailureDialog = false;
     private boolean connecting = false;
     private boolean connected = false;
@@ -213,9 +215,22 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         // Inflate the content
         setContentView(R.layout.activity_game);
 
-        // Start the spinner
-        spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
-                getResources().getString(R.string.conn_establishing_msg), true);
+        // Tela de abertura Neon Dusk em tela cheia (substitui o SpinnerDialog legado)
+        String launchTitle = getIntent() != null ? getIntent().getStringExtra(EXTRA_APP_NAME) : null;
+        launchOverlay = new JnLaunchOverlay(this, launchTitle, new Runnable() {
+            @Override
+            public void run() {
+                displayedFailureDialog = true;
+                stopConnection();
+                dismissLaunchOverlay(false);
+                finish();
+            }
+        });
+        ViewGroup contentRoot = findViewById(android.R.id.content);
+        if (contentRoot != null) {
+            contentRoot.addView(launchOverlay, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
 
         // Read the stream preferences
         prefConfig = PreferenceConfiguration.readPreferences(this);
@@ -515,6 +530,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             virtualController.refreshLayout();
             virtualController.show();
         }
+        if (launchOverlay != null && launchOverlay.isShowing()) {
+            launchOverlay.bringToFront();
+        }
 
         if (prefConfig.usbDriver) {
             // Start the USB driver
@@ -523,10 +541,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
 
         if (!decoderRenderer.isAvcSupported()) {
-            if (spinner != null) {
-                spinner.dismiss();
-                spinner = null;
-            }
+            dismissLaunchOverlay(false);
 
             // If we can't find an AVC decoder, we can't proceed
             Dialog.displayDialog(this, getResources().getString(R.string.conn_error_title),
@@ -587,6 +602,16 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         if (virtualController != null) {
             // Refresh layout of OSC for possible new screen size
             virtualController.refreshLayout();
+        }
+        if (launchOverlay != null && launchOverlay.isShowing()) {
+            launchOverlay.bringToFront();
+        }
+    }
+
+    private void dismissLaunchOverlay(boolean animated) {
+        if (launchOverlay != null) {
+            launchOverlay.dismiss(animated);
+            launchOverlay = null;
         }
     }
 
@@ -1107,6 +1132,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         super.onStop();
 
         SpinnerDialog.closeDialogs(this);
+        dismissLaunchOverlay(false);
         Dialog.closeDialogs();
 
         if (virtualController != null) {
@@ -1353,6 +1379,14 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
     @Override
     public boolean handleKeyDown(KeyEvent event) {
+        if (launchOverlay != null && launchOverlay.isShowing()
+                && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            displayedFailureDialog = true;
+            stopConnection();
+            dismissLaunchOverlay(false);
+            finish();
+            return true;
+        }
         // Pass-through virtual navigation keys
         if ((event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
             return false;
@@ -2249,8 +2283,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.setMessage(getResources().getString(R.string.conn_starting) + " " + stage);
+                if (launchOverlay != null) {
+                    launchOverlay.setStage(stage);
                 }
             }
         });
@@ -2292,10 +2326,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.dismiss();
-                    spinner = null;
-                }
+                dismissLaunchOverlay(false);
 
                 if (!displayedFailureDialog) {
                     displayedFailureDialog = true;
@@ -2441,10 +2472,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (spinner != null) {
-                    spinner.dismiss();
-                    spinner = null;
-                }
+                dismissLaunchOverlay(true);
 
                 connected = true;
                 connecting = false;

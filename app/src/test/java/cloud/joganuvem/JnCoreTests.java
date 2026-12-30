@@ -95,9 +95,17 @@ public class JnCoreTests {
                     if ("/api/v1/app/pair/99".equals(path)) {
                         return jsonResponse(req, 409, "{\"detail\":\"manual\"}");
                     }
+                    if ("/api/v1/app/coupon".equals(path)) {
+                        String code = req.url().queryParameter("code");
+                        if ("PROMO20".equalsIgnoreCase(code)) {
+                            return jsonResponse(req, 200,
+                                    "{\"code\":\"PROMO20\",\"off\":20,\"prices\":{\"1\":10.32,\"3\":23.92}}");
+                        }
+                        return jsonResponse(req, 404, "{\"detail\":\"Cupom inválido ou expirado.\"}");
+                    }
                     if ("/api/v1/app/pix".equals(path)) {
                         return jsonResponse(req, 200,
-                                "{\"id\":\"ax-123\",\"status\":\"pending\",\"hours\":3,\"amount\":29.9,"
+                                "{\"id\":\"ax-123\",\"status\":\"pending\",\"hours\":3,\"amount\":23.92,\"coupon\":\"PROMO20\","
                                 + "\"expires_in\":1800,\"copy_paste\":\"000201PIX\",\"qr_png_base64\":\"iVBORw0K\"}");
                     }
                     if ("/api/v1/pix/ax-123".equals(path)) {
@@ -105,7 +113,9 @@ public class JnCoreTests {
                     }
                     if ("/api/v1/app/history".equals(path)) {
                         return jsonResponse(req, 200,
-                                "[{\"ts\":1798500000,\"kind\":\"purchase\",\"seconds\":10800},{\"ts\":1798503600,\"kind\":\"play\",\"seconds\":-1800}]");
+                                "[{\"ts\":1798500000,\"kind\":\"purchase\",\"seconds\":10800},"
+                                + "{\"ts\":1798503600,\"kind\":\"play\",\"seconds\":-1800},"
+                                + "{\"ts\":1798507200,\"kind\":\"refund\",\"seconds\":1800}]");
                     }
                     if ("/download/releases.android.json".equals(path)) {
                         return jsonResponse(req, 200,
@@ -167,15 +177,22 @@ public class JnCoreTests {
             assertTrue(e.isManual());
         }
 
-        JnApi.PixCharge pix = api.createPix(3, "Maria Silva", "52998224725");
+        JnApi.CouponInfo coupon = api.checkCoupon("PROMO20");
+        assertEquals("PROMO20", coupon.code);
+        assertEquals(20, coupon.off);
+        assertEquals(23.92, coupon.priceFor(3, 29.9), 0.001);
+
+        JnApi.PixCharge pix = api.createPix(3, "Maria Silva", "52998224725", "PROMO20");
         assertEquals("ax-123", pix.id);
+        assertEquals("PROMO20", pix.coupon);
         assertEquals("000201PIX", pix.copyPaste);
         assertEquals("paid", api.pixStatus("ax-123"));
 
         List<JnApi.HistoryItem> hist = api.history();
-        assertEquals(2, hist.size());
+        assertEquals(3, hist.size());
         assertEquals("Compra por PIX", hist.get(0).description());
         assertEquals(-1800, hist.get(1).seconds);
+        assertEquals("Reembolso", hist.get(2).description());
 
         JnApi.AndroidRelease rel = api.checkAndroidRelease();
         assertNotNull(rel);
@@ -234,5 +251,27 @@ public class JnCoreTests {
         assertTrue(JnFormat.isValidCpf("529.982.247-25"));
         assertFalse(JnFormat.isValidCpf("111.111.111-11"));
         assertFalse(JnFormat.isValidCpf("529.982.247-00"));
+    }
+
+    @Test
+    public void testLaunchOverlayStageMapping() {
+        JnLaunchOverlay.StageInfo init = JnLaunchOverlay.StageInfo.fromMoonlightStage(null);
+        assertEquals(0, init.stepIndex);
+        assertTrue(init.label.contains("RTX 5080"));
+
+        JnLaunchOverlay.StageInfo rtsp = JnLaunchOverlay.StageInfo.fromMoonlightStage("RTSP handshake");
+        assertEquals(0, rtsp.stepIndex);
+        assertTrue(rtsp.progress > init.progress);
+
+        JnLaunchOverlay.StageInfo video = JnLaunchOverlay.StageInfo.fromMoonlightStage("video stream establishment");
+        assertEquals(1, video.stepIndex);
+        assertTrue(video.label.contains("vídeo"));
+
+        JnLaunchOverlay.StageInfo audio = JnLaunchOverlay.StageInfo.fromMoonlightStage("audio stream");
+        assertEquals(2, audio.stepIndex);
+
+        JnLaunchOverlay.StageInfo input = JnLaunchOverlay.StageInfo.fromMoonlightStage("input stream");
+        assertEquals(3, input.stepIndex);
+        assertTrue(input.progress >= 90);
     }
 }

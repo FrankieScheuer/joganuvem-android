@@ -27,6 +27,7 @@ import okhttp3.ResponseBody;
  */
 public final class JnApi {
     public static final String DEFAULT_SITE = "https://joganuvem.cloud";
+    private static final String USER_AGENT = "JogaNuvemAndroid/1.0.1";
     private static final int MAX_BYTES = 2_000_000;
     private static final MediaType JSON_TYPE = MediaType.get("application/json; charset=utf-8");
     private static final Pattern SAFE_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
@@ -242,6 +243,43 @@ public final class JnApi {
         }
     }
 
+    public static final class CouponInfo {
+        public final String code;
+        public final int off;
+        public final java.util.Map<Integer, Double> prices;
+
+        public CouponInfo(String code, int off, java.util.Map<Integer, Double> prices) {
+            this.code = code;
+            this.off = off;
+            this.prices = prices;
+        }
+
+        public double priceFor(int hours, double fallback) {
+            Double v = prices.get(hours);
+            return (v != null && v > 0) ? v : fallback;
+        }
+
+        public static CouponInfo fromJson(JSONObject o) {
+            java.util.Map<Integer, Double> map = new java.util.HashMap<>();
+            JSONObject p = o.optJSONObject("prices");
+            if (p != null) {
+                java.util.Iterator<String> keys = p.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    try {
+                        map.put(Integer.parseInt(k), p.optDouble(k, 0));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            return new CouponInfo(
+                    o.optString("code", ""),
+                    Math.max(0, o.optInt("off", 0)),
+                    map
+            );
+        }
+    }
+
     public static final class PixCharge {
         public final String id;
         public final String status;
@@ -250,9 +288,15 @@ public final class JnApi {
         public final int expiresIn;
         public final String copyPaste;
         public final String qrPngBase64;
+        public final String coupon;
 
         public PixCharge(String id, String status, int hours, double amount, int expiresIn,
                          String copyPaste, String qrPngBase64) {
+            this(id, status, hours, amount, expiresIn, copyPaste, qrPngBase64, "");
+        }
+
+        public PixCharge(String id, String status, int hours, double amount, int expiresIn,
+                         String copyPaste, String qrPngBase64, String coupon) {
             this.id = id;
             this.status = status;
             this.hours = hours;
@@ -260,6 +304,7 @@ public final class JnApi {
             this.expiresIn = expiresIn;
             this.copyPaste = copyPaste;
             this.qrPngBase64 = qrPngBase64;
+            this.coupon = coupon != null ? coupon : "";
         }
 
         public static PixCharge fromJson(JSONObject o) {
@@ -270,7 +315,8 @@ public final class JnApi {
                     o.optDouble("amount", 0),
                     Math.max(0, o.optInt("expires_in", 1800)),
                     o.optString("copy_paste", ""),
-                    o.optString("qr_png_base64", "")
+                    o.optString("qr_png_base64", ""),
+                    o.isNull("coupon") ? "" : o.optString("coupon", "")
             );
         }
     }
@@ -289,6 +335,7 @@ public final class JnApi {
         public String description() {
             if ("purchase".equals(kind)) return "Compra por PIX";
             if ("play".equals(kind)) return "Tempo jogado";
+            if ("refund".equals(kind)) return "Reembolso";
             if ("admin".equals(kind)) return "Ajuste do suporte";
             if ("referral".equals(kind)) return "Bônus de indicação";
             return "Movimento";
@@ -386,7 +433,7 @@ public final class JnApi {
             throws ApiException, SessionExpiredException {
         Request.Builder rb = new Request.Builder()
                 .url(baseUrl + path)
-                .header("User-Agent", "JogaNuvemAndroid/1.0")
+                .header("User-Agent", USER_AGENT)
                 .header("Accept", "application/json");
         if (auth) {
             String tok = tokens.getToken();
@@ -615,15 +662,38 @@ public final class JnApi {
         return PairReply.fromJson(parseObj(executeRaw("GET", "/api/v1/app/pair/" + tid, null, true)));
     }
 
-    // ---- PIX ----
+    // ---- PIX e Cupons ----
+
+    public CouponInfo checkCoupon(String rawCode)
+            throws ApiException, SessionExpiredException {
+        String code = rawCode == null ? "" : rawCode.trim();
+        if (code.isEmpty()) {
+            throw new ApiException(400, "Digite o código do cupom.");
+        }
+        String encoded;
+        try {
+            encoded = java.net.URLEncoder.encode(code, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            encoded = code;
+        }
+        return CouponInfo.fromJson(parseObj(executeRaw("GET", "/api/v1/app/coupon?code=" + encoded, null, true)));
+    }
 
     public PixCharge createPix(int hours, String name, String cpf)
+            throws ApiException, SessionExpiredException {
+        return createPix(hours, name, cpf, null);
+    }
+
+    public PixCharge createPix(int hours, String name, String cpf, String coupon)
             throws ApiException, SessionExpiredException {
         JSONObject body = new JSONObject();
         try {
             body.put("hours", hours);
             body.put("name", name);
             body.put("cpf", cpf);
+            if (coupon != null && !coupon.trim().isEmpty()) {
+                body.put("coupon", coupon.trim());
+            }
         } catch (JSONException e) {
             throw new ApiException(0, "Erro ao montar dados.");
         }

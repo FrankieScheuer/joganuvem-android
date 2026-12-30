@@ -102,10 +102,20 @@ public class JnMainActivity extends Activity {
     private int launchedTicketId = -1;
     private int offeredAlertTicketId = -1;
 
-    // Estado de PIX
+    // Estado de PIX e cupons
     private JnApi.Pack selectedPack = null;
+    private JnApi.CouponInfo appliedCoupon = null;
+    private String draftPixName = "";
+    private String draftPixCpf = "";
+    private String draftCouponCode = "";
     private JnApi.PixCharge activePix = null;
+    private Bitmap cachedPixQrBitmap = null;
+    private String cachedPixQrId = null;
     private final AtomicBoolean pixCancelled = new AtomicBoolean(true);
+
+    // Referencias diretas aos contadores (atualizados a cada 1s sem recriar a tela nem zerar o scroll)
+    private TextView tvSessionCountdown = null;
+    private TextView tvPixCountdown = null;
 
     // Tick de 1s para contagem regressiva de oferta/sessao/PIX
     private long lastSessionSyncMs = 0;
@@ -114,17 +124,30 @@ public class JnMainActivity extends Activity {
         @Override
         public void run() {
             if (!isFinishing()) {
-                if (activePix != null && currentTab == TAB_BUY) {
-                    renderCurrentTab();
-                } else if (sessionState != null
-                        && ("offered".equals(sessionState.state) || "ready".equals(sessionState.state))
-                        && currentTab == TAB_HOME) {
-                    renderCurrentTab();
-                }
+                updateCountdownsInPlace();
                 ui.postDelayed(this, 1000);
             }
         }
     };
+
+    private void updateCountdownsInPlace() {
+        if (activePix != null && currentTab == TAB_BUY && tvPixCountdown != null) {
+            int elapsed = (int) ((System.currentTimeMillis() - lastPixCreatedMs) / 1000L);
+            int left = Math.max(0, activePix.expiresIn - elapsed);
+            tvPixCountdown.setText("Expira em " + JnFormat.countdownText(left) + " · crédito automático após pagar");
+        }
+        if (sessionState != null && currentTab == TAB_HOME && tvSessionCountdown != null) {
+            int elapsed = (int) ((System.currentTimeMillis() - lastSessionSyncMs) / 1000L);
+            int remaining = Math.max(0, sessionState.seconds - elapsed);
+            if ("offered".equals(sessionState.state)) {
+                tvSessionCountdown.setText("Tempo para aceitar: " + JnFormat.countdownText(remaining));
+            } else if ("ready".equals(sessionState.state)) {
+                tvSessionCountdown.setText(remaining > 0
+                        ? "Tempo restante: " + JnFormat.countdownText(remaining)
+                        : "Sessão encerrando…");
+            }
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -168,6 +191,28 @@ public class JnMainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         ui.removeCallbacks(countdownTicker);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (meState != null) {
+            if (currentTab == TAB_BUY && activePix != null) {
+                selectTab(TAB_HOME);
+                return;
+            }
+            if (currentTab == TAB_BUY && selectedPack != null) {
+                selectedPack = null;
+                appliedCoupon = null;
+                draftCouponCode = "";
+                renderCurrentTab();
+                return;
+            }
+            if (currentTab != TAB_HOME) {
+                selectTab(TAB_HOME);
+                return;
+            }
+        }
+        super.onBackPressed();
     }
 
     @Override
@@ -368,7 +413,13 @@ public class JnMainActivity extends Activity {
         historyItems.clear();
         historyLoaded = false;
         activePix = null;
+        cachedPixQrBitmap = null;
+        cachedPixQrId = null;
         selectedPack = null;
+        appliedCoupon = null;
+        draftPixName = "";
+        draftPixCpf = "";
+        draftCouponCode = "";
         renderAuth(msg != null ? msg : "Sua sessão expirou. Entre novamente.");
     }
 
@@ -554,6 +605,8 @@ public class JnMainActivity extends Activity {
 
     private void renderCurrentTab() {
         if (meState == null) return;
+        tvSessionCountdown = null;
+        tvPixCountdown = null;
         contentHost.removeAllViews();
 
         ScrollView scroll = new ScrollView(this);
@@ -714,8 +767,9 @@ public class JnMainActivity extends Activity {
             card.addView(JnUi.eyebrow(this, "Sua vez chegou!"));
             card.addView(JnUi.text(this, "Vaga liberada para jogar agora", 20f, R.color.jn_text, true),
                     JnUi.lpMatchWrap(4, 6, this));
-            card.addView(JnUi.text(this, "Tempo para aceitar: " + JnFormat.countdownText(remaining),
-                    15f, R.color.jn_ok, true), JnUi.lpMatchWrap(0, 14, this));
+            tvSessionCountdown = JnUi.text(this, "Tempo para aceitar: " + JnFormat.countdownText(remaining),
+                    15f, R.color.jn_ok, true);
+            card.addView(tvSessionCountdown, JnUi.lpMatchWrap(0, 14, this));
 
             Button btnAccept = JnUi.brandButton(this, "Aceitar e abrir GTA VI");
             btnAccept.setOnClickListener(v -> acceptOfferNow());
@@ -753,8 +807,9 @@ public class JnMainActivity extends Activity {
             card.addView(JnUi.text(this, "GTA VI pronto para jogar", 20f, R.color.jn_text, true),
                     JnUi.lpMatchWrap(4, 6, this));
             if (remaining > 0) {
-                card.addView(JnUi.text(this, "Tempo restante: " + JnFormat.countdownText(remaining),
-                        14.5f, R.color.jn_ok, true), JnUi.lpMatchWrap(0, 14, this));
+                tvSessionCountdown = JnUi.text(this, "Tempo restante: " + JnFormat.countdownText(remaining),
+                        14.5f, R.color.jn_ok, true);
+                card.addView(tvSessionCountdown, JnUi.lpMatchWrap(0, 14, this));
             }
             Button btnResume = JnUi.primaryButton(this,
                     launchedGameForTicket ? "Voltar para o jogo" : "Conectar ao jogo");
@@ -1149,6 +1204,8 @@ public class JnMainActivity extends Activity {
                     : JnUi.primaryButton(this, "Pagar com PIX");
             btnChoose.setOnClickListener(v -> {
                 selectedPack = pack;
+                appliedCoupon = null;
+                draftCouponCode = "";
                 renderCurrentTab();
             });
             card.addView(btnChoose, JnUi.lpMatchWrap(0, 0, this));
@@ -1159,27 +1216,114 @@ public class JnMainActivity extends Activity {
     private void buildPixCheckoutForm(LinearLayout root) {
         LinearLayout card = JnUi.card(this, true);
         card.addView(JnUi.eyebrow(this, "Resumo do pedido"));
-        card.addView(JnUi.text(this,
-                selectedPack.hours + (selectedPack.hours == 1 ? " hora" : " horas") + " · " + JnFormat.brl(selectedPack.price),
-                20f, R.color.jn_text, true), JnUi.lpMatchWrap(4, 14, this));
+
+        double finalPrice = appliedCoupon != null
+                ? appliedCoupon.priceFor(selectedPack.hours, selectedPack.price)
+                : selectedPack.price;
+        LinearLayout summaryRow = new LinearLayout(this);
+        summaryRow.setOrientation(LinearLayout.HORIZONTAL);
+        summaryRow.setGravity(Gravity.BOTTOM);
+        summaryRow.addView(JnUi.text(this,
+                selectedPack.hours + (selectedPack.hours == 1 ? " hora" : " horas") + " · " + JnFormat.brl(finalPrice),
+                20f, R.color.jn_text, true));
+        if (appliedCoupon != null && finalPrice < selectedPack.price) {
+            TextView tvOrig = JnUi.text(this, "  " + JnFormat.brl(selectedPack.price), 13.5f, R.color.jn_text_3, false);
+            tvOrig.setPaintFlags(tvOrig.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+            summaryRow.addView(tvOrig);
+        }
+        card.addView(summaryRow, JnUi.lpMatchWrap(4, appliedCoupon != null ? 6 : 14, this));
+
+        if (appliedCoupon != null) {
+            card.addView(JnUi.chip(this,
+                    "Cupom " + appliedCoupon.code + " (-" + appliedCoupon.off + "%)", true),
+                    JnUi.lpMatchWrap(0, 12, this));
+        }
 
         card.addView(JnUi.text(this, "Nome completo", 13f, R.color.jn_text_2, true), JnUi.lpMatchWrap(0, 6, this));
         final EditText etName = JnUi.input(this, "Seu nome completo",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PERSON_NAME);
+        if (!draftPixName.isEmpty()) etName.setText(draftPixName);
         card.addView(etName, JnUi.lpMatchWrap(0, 12, this));
 
         card.addView(JnUi.text(this, "CPF (exigido pelo PIX)", 13f, R.color.jn_text_2, true), JnUi.lpMatchWrap(0, 6, this));
         final EditText etCpf = JnUi.input(this, "000.000.000-00", InputType.TYPE_CLASS_NUMBER);
-        card.addView(etCpf, JnUi.lpMatchWrap(0, 10, this));
+        if (!draftPixCpf.isEmpty()) etCpf.setText(draftPixCpf);
+        card.addView(etCpf, JnUi.lpMatchWrap(0, 12, this));
+
+        card.addView(JnUi.text(this, "Cupom de desconto (opcional)", 13f, R.color.jn_text_2, true),
+                JnUi.lpMatchWrap(0, 6, this));
+        LinearLayout couponRow = new LinearLayout(this);
+        couponRow.setOrientation(LinearLayout.HORIZONTAL);
+        couponRow.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText etCoupon = JnUi.input(this, "EX: BEMVINDO",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        if (appliedCoupon != null) {
+            etCoupon.setText(appliedCoupon.code);
+            etCoupon.setEnabled(false);
+        } else if (!draftCouponCode.isEmpty()) {
+            etCoupon.setText(draftCouponCode);
+        }
+        LinearLayout.LayoutParams lpCoupIn = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lpCoupIn.rightMargin = JnUi.dp(this, 8);
+        couponRow.addView(etCoupon, lpCoupIn);
+
+        final Button btnCoupon = JnUi.secondaryButton(this, appliedCoupon != null ? "Remover" : "Aplicar");
+        btnCoupon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        btnCoupon.setPadding(JnUi.dp(this, 14), JnUi.dp(this, 10), JnUi.dp(this, 14), JnUi.dp(this, 10));
+        couponRow.addView(btnCoupon, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(couponRow, JnUi.lpMatchWrap(0, 10, this));
 
         final TextView tvErr = JnUi.text(this, "", 13f, R.color.jn_err, false);
         tvErr.setVisibility(View.GONE);
         card.addView(tvErr, JnUi.lpMatchWrap(2, 10, this));
 
+        btnCoupon.setOnClickListener(v -> {
+            draftPixName = etName.getText().toString();
+            draftPixCpf = etCpf.getText().toString();
+            if (appliedCoupon != null) {
+                appliedCoupon = null;
+                draftCouponCode = "";
+                renderCurrentTab();
+                return;
+            }
+            String code = etCoupon.getText().toString().trim();
+            draftCouponCode = code;
+            if (code.isEmpty()) {
+                tvErr.setText("Digite o código do cupom para aplicar.");
+                tvErr.setVisibility(View.VISIBLE);
+                return;
+            }
+            btnCoupon.setEnabled(false);
+            btnCoupon.setText("Validando…");
+            tvErr.setVisibility(View.GONE);
+            bg.execute(() -> {
+                try {
+                    JnApi.CouponInfo info = api.checkCoupon(code);
+                    ui.post(() -> {
+                        appliedCoupon = info;
+                        draftCouponCode = info.code;
+                        renderCurrentTab();
+                    });
+                } catch (JnApi.SessionExpiredException e) {
+                    ui.post(() -> handleSessionExpired(e.getMessage()));
+                } catch (JnApi.ApiException e) {
+                    ui.post(() -> {
+                        btnCoupon.setEnabled(true);
+                        btnCoupon.setText("Aplicar");
+                        tvErr.setText(e.getMessage());
+                        tvErr.setVisibility(View.VISIBLE);
+                    });
+                }
+            });
+        });
+
         final Button btnGen = JnUi.brandButton(this, "Gerar QR Code PIX");
         btnGen.setOnClickListener(v -> {
             String name = etName.getText().toString().trim();
             String cpf = JnFormat.digitsOnly(etCpf.getText().toString());
+            draftPixName = name;
+            draftPixCpf = etCpf.getText().toString();
             if (name.length() < 3) {
                 tvErr.setText("Digite seu nome completo.");
                 tvErr.setVisibility(View.VISIBLE);
@@ -1194,11 +1338,16 @@ public class JnMainActivity extends Activity {
             btnGen.setText("Gerando PIX…");
             tvErr.setVisibility(View.GONE);
             final int hrs = selectedPack.hours;
+            final String couponToSend = appliedCoupon != null
+                    ? appliedCoupon.code
+                    : etCoupon.getText().toString().trim();
             bg.execute(() -> {
                 try {
-                    JnApi.PixCharge charge = api.createPix(hrs, name, cpf);
+                    JnApi.PixCharge charge = api.createPix(hrs, name, cpf, couponToSend);
                     ui.post(() -> {
                         activePix = charge;
+                        cachedPixQrBitmap = null;
+                        cachedPixQrId = null;
                         lastPixCreatedMs = System.currentTimeMillis();
                         startPixPolling(charge.id);
                         renderCurrentTab();
@@ -1220,6 +1369,8 @@ public class JnMainActivity extends Activity {
         Button btnBack = JnUi.secondaryButton(this, "Voltar aos pacotes");
         btnBack.setOnClickListener(v -> {
             selectedPack = null;
+            appliedCoupon = null;
+            draftCouponCode = "";
             renderCurrentTab();
         });
         card.addView(btnBack, JnUi.lpMatchWrap(0, 0, this));
@@ -1235,14 +1386,22 @@ public class JnMainActivity extends Activity {
         card.addView(JnUi.text(this, JnFormat.brl(activePix.amount) + " · "
                 + activePix.hours + (activePix.hours == 1 ? " hora" : " horas"),
                 21f, R.color.jn_text, true), JnUi.lpMatchWrap(4, 4, this));
-        card.addView(JnUi.text(this, "Expira em " + JnFormat.countdownText(left) + " · crédito automático após pagar",
-                13f, R.color.jn_ok, false), JnUi.lpMatchWrap(0, 14, this));
+        if (activePix.coupon != null && !activePix.coupon.isEmpty()) {
+            card.addView(JnUi.chip(this, "Cupom " + activePix.coupon + " aplicado", true),
+                    JnUi.lpMatchWrap(2, 6, this));
+        }
+        tvPixCountdown = JnUi.text(this, "Expira em " + JnFormat.countdownText(left) + " · crédito automático após pagar",
+                13f, R.color.jn_ok, false);
+        card.addView(tvPixCountdown, JnUi.lpMatchWrap(0, 14, this));
 
         if (activePix.qrPngBase64 != null && !activePix.qrPngBase64.isEmpty()) {
             try {
-                byte[] raw = Base64.decode(activePix.qrPngBase64, Base64.DEFAULT);
-                Bitmap bmp = BitmapFactory.decodeByteArray(raw, 0, raw.length);
-                if (bmp != null) {
+                if (cachedPixQrBitmap == null || !activePix.id.equals(cachedPixQrId)) {
+                    byte[] raw = Base64.decode(activePix.qrPngBase64, Base64.DEFAULT);
+                    cachedPixQrBitmap = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+                    cachedPixQrId = activePix.id;
+                }
+                if (cachedPixQrBitmap != null) {
                     LinearLayout qrFrame = new LinearLayout(this);
                     qrFrame.setGravity(Gravity.CENTER);
                     GradientDrawable bgWhite = new GradientDrawable();
@@ -1252,7 +1411,7 @@ public class JnMainActivity extends Activity {
                     int p = JnUi.dp(this, 12);
                     qrFrame.setPadding(p, p, p, p);
                     ImageView iv = new ImageView(this);
-                    iv.setImageBitmap(bmp);
+                    iv.setImageBitmap(cachedPixQrBitmap);
                     int sz = JnUi.dp(this, 210);
                     qrFrame.addView(iv, new LinearLayout.LayoutParams(sz, sz));
                     LinearLayout.LayoutParams lpQr = new LinearLayout.LayoutParams(
@@ -1275,7 +1434,11 @@ public class JnMainActivity extends Activity {
         btnCancel.setOnClickListener(v -> {
             cancelPixPoll();
             activePix = null;
+            cachedPixQrBitmap = null;
+            cachedPixQrId = null;
             selectedPack = null;
+            appliedCoupon = null;
+            draftCouponCode = "";
             renderCurrentTab();
         });
         card.addView(btnCancel, JnUi.lpMatchWrap(0, 0, this));
@@ -1297,7 +1460,11 @@ public class JnMainActivity extends Activity {
                             ui.post(() -> {
                                 cancelPixPoll();
                                 activePix = null;
+                                cachedPixQrBitmap = null;
+                                cachedPixQrId = null;
                                 selectedPack = null;
+                                appliedCoupon = null;
+                                draftCouponCode = "";
                                 historyLoaded = false;
                                 Toast.makeText(this, "PIX confirmado! Suas horas foram creditadas.", Toast.LENGTH_LONG).show();
                                 currentTab = TAB_HOME;
@@ -1311,7 +1478,11 @@ public class JnMainActivity extends Activity {
                             ui.post(() -> {
                                 cancelPixPoll();
                                 activePix = null;
+                                cachedPixQrBitmap = null;
+                                cachedPixQrId = null;
                                 selectedPack = null;
+                                appliedCoupon = null;
+                                draftCouponCode = "";
                                 Toast.makeText(this, "Esta cobrança PIX expirou.", Toast.LENGTH_LONG).show();
                                 renderCurrentTab();
                             });
