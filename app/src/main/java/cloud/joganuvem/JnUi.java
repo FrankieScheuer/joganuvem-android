@@ -4,15 +4,22 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Outline;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -20,7 +27,7 @@ import android.widget.Toast;
 import com.limelight.R;
 
 /**
- * Helpers de construcao da interface "Neon Dusk" do Joga Nuvem Android.
+ * Sistema de componentes visuais "Neon Dusk" do Joga Nuvem Android.
  */
 final class JnUi {
     private JnUi() {}
@@ -36,6 +43,32 @@ final class JnUi {
         lp.topMargin = dp(ctx, topDp);
         lp.bottomMargin = dp(ctx, bottomDp);
         return lp;
+    }
+
+    static void clipRounded(View v, final int radiusPx) {
+        v.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+            }
+        });
+        v.setClipToOutline(true);
+    }
+
+    static GradientDrawable roundRect(int fillColor, int strokeColor, int strokePx, int radiusPx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fillColor);
+        d.setCornerRadius(radiusPx);
+        if (strokePx > 0) d.setStroke(strokePx, strokeColor);
+        return d;
+    }
+
+    static GradientDrawable gradientRect(int[] colors, GradientDrawable.Orientation orientation,
+                                         int strokeColor, int strokePx, int radiusPx) {
+        GradientDrawable d = new GradientDrawable(orientation, colors);
+        d.setCornerRadius(radiusPx);
+        if (strokePx > 0) d.setStroke(strokePx, strokeColor);
+        return d;
     }
 
     static LinearLayout card(Context ctx, boolean hero) {
@@ -57,16 +90,84 @@ final class JnUi {
     }
 
     static TextView eyebrow(Context ctx, String s) {
-        TextView tv = text(ctx, s.toUpperCase(), 11f, R.color.jn_c2, true);
-        tv.setLetterSpacing(0.12f);
+        TextView tv = text(ctx, s.toUpperCase(), 10.5f, R.color.jn_c1, true);
+        tv.setLetterSpacing(0.14f);
         return tv;
     }
 
     static TextView chip(Context ctx, String s, boolean ok) {
-        TextView tv = text(ctx, s, 12f, ok ? R.color.jn_ok : R.color.jn_c1, true);
+        TextView tv = text(ctx, s, 11.5f, ok ? R.color.jn_ok : R.color.jn_c1, true);
         tv.setBackgroundResource(ok ? R.drawable.jn_chip_ok : R.drawable.jn_chip_brand);
-        tv.setPadding(dp(ctx, 11), dp(ctx, 5), dp(ctx, 11), dp(ctx, 5));
+        tv.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4));
         return tv;
+    }
+
+    static TextView glassBadge(Context ctx, String s, int textColor, int dotColor) {
+        TextView tv = new TextView(ctx);
+        tv.setText(s);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextColor(textColor);
+        tv.setBackground(roundRect(0xB8090910, dotColor != 0 ? (0x66000000 | (dotColor & 0x00FFFFFF)) : 0x44FFFFFF,
+                dp(ctx, 1), dp(ctx, 999)));
+        tv.setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5));
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        return tv;
+    }
+
+    static ImageView tintedIcon(Context ctx, int drawableRes, int sizeDp, int tintColor) {
+        ImageView iv = new ImageView(ctx);
+        iv.setImageResource(drawableRes);
+        iv.setColorFilter(tintColor, PorterDuff.Mode.SRC_IN);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(ctx, sizeDp), dp(ctx, sizeDp)));
+        return iv;
+    }
+
+    static LinearLayout sectionHeader(Context ctx, int iconRes, int iconTint, String title, String subtitle) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        LinearLayout iconWrap = new LinearLayout(ctx);
+        iconWrap.setGravity(Gravity.CENTER);
+        iconWrap.setBackground(roundRect(0x22000000 | (iconTint & 0x00FFFFFF),
+                0x55000000 | (iconTint & 0x00FFFFFF), dp(ctx, 1), dp(ctx, 11)));
+        int boxSz = dp(ctx, 36);
+        iconWrap.addView(tintedIcon(ctx, iconRes, 18, iconTint));
+        row.addView(iconWrap, new LinearLayout.LayoutParams(boxSz, boxSz));
+
+        LinearLayout col = new LinearLayout(ctx);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(ctx, 12), 0, 0, 0);
+        col.addView(text(ctx, title, 15.5f, R.color.jn_text, true));
+        if (subtitle != null && !subtitle.isEmpty()) {
+            col.addView(text(ctx, subtitle, 12f, R.color.jn_text_2, false));
+        }
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    static LinearLayout settingRow(Context ctx, String label, String value, View.OnClickListener onClick) {
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(roundRect(0xFF1A1A2B, 0xFF2A2C44, dp(ctx, 1), dp(ctx, 13)));
+        row.setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setOnClickListener(onClick);
+
+        LinearLayout left = new LinearLayout(ctx);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.addView(text(ctx, label, 13.5f, R.color.jn_text, true));
+        left.addView(text(ctx, value, 12f, R.color.jn_c1, false));
+        row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView chev = text(ctx, "›", 20f, R.color.jn_text_3, true);
+        chev.setPadding(dp(ctx, 8), 0, 0, 0);
+        row.addView(chev);
+        return row;
     }
 
     static EditText input(Context ctx, String hint, int inputType) {
@@ -93,19 +194,35 @@ final class JnUi {
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setTextColor(ctx.getResources().getColor(textColorRes));
         b.setBackgroundResource(bgRes);
-        b.setMinHeight(dp(ctx, 48));
-        b.setPadding(dp(ctx, 18), dp(ctx, 10), dp(ctx, 18), dp(ctx, 10));
+        b.setMinHeight(dp(ctx, 50));
+        b.setPadding(dp(ctx, 18), dp(ctx, 11), dp(ctx, 18), dp(ctx, 11));
         b.setGravity(Gravity.CENTER);
         b.setStateListAnimator(null);
         return b;
     }
 
     static Button primaryButton(Context ctx, String label) {
-        return button(ctx, label, R.drawable.jn_btn_primary, R.color.jn_bg);
+        return button(ctx, label, R.drawable.jn_btn_brand, R.color.jn_white);
     }
 
     static Button brandButton(Context ctx, String label) {
         return button(ctx, label, R.drawable.jn_btn_brand, R.color.jn_white);
+    }
+
+    static Button brandIconButton(Context ctx, String label, int iconRes) {
+        Button b = brandButton(ctx, label);
+        b.setMinHeight(dp(ctx, 52));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        Drawable d = ctx.getResources().getDrawable(iconRes);
+        if (d != null) {
+            d = d.mutate();
+            int sz = dp(ctx, 19);
+            d.setBounds(0, 0, sz, sz);
+            d.setColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
+            b.setCompoundDrawables(d, null, null, null);
+            b.setCompoundDrawablePadding(dp(ctx, 8));
+        }
+        return b;
     }
 
     static Button secondaryButton(Context ctx, String label) {

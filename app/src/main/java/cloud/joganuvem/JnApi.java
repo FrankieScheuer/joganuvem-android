@@ -27,7 +27,7 @@ import okhttp3.ResponseBody;
  */
 public final class JnApi {
     public static final String DEFAULT_SITE = "https://joganuvem.cloud";
-    private static final String USER_AGENT = "JogaNuvemAndroid/1.0.1";
+    private static final String USER_AGENT = "JogaNuvemAndroid/1.0.2";
     private static final int MAX_BYTES = 2_000_000;
     private static final MediaType JSON_TYPE = MediaType.get("application/json; charset=utf-8");
     private static final Pattern SAFE_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
