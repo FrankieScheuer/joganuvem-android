@@ -6,10 +6,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
 import android.os.Bundle;
@@ -25,6 +28,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -82,16 +86,25 @@ public class JnMainActivity extends Activity {
     private final ExecutorService bg = Executors.newCachedThreadPool();
 
     private FrameLayout rootFrame;
+    private LinearLayout rootShell;
     private FrameLayout contentHost;
+    private LinearLayout bottomNavWrap;
     private LinearLayout bottomNav;
     private final TextView[] navButtons = new TextView[4];
     private final ImageView[] navIcons = new ImageView[4];
     private final LinearLayout[] navPills = new LinearLayout[4];
 
+    private int insetTop = 0;
+    private int insetBottom = 0;
+    private int insetImeBottom = 0;
+    private boolean insetsApplied = false;
+
     private int currentTab = TAB_HOME;
     private boolean signupMode = false;
     private boolean passwordVisible = false;
     private String draftAuthEmail = "";
+    private String currentAuthError = null;
+    private boolean inAuthScreen = false;
 
     private JnApi.MeState meState;
     private JnApi.SessionState sessionState;
@@ -158,11 +171,18 @@ public class JnMainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
+        insetTop = resolveFallbackStatusBarHeight();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             Window w = getWindow();
             w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setStatusBarColor(getResources().getColor(R.color.jn_bg));
-            w.setNavigationBarColor(getResources().getColor(R.color.jn_bg_elevated));
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(0xFF0E0E18);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                w.setDecorFitsSystemWindows(false);
+            } else {
+                w.getDecorView().setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+            }
         }
 
         prefs = new JnPrefs(this);
@@ -180,6 +200,19 @@ public class JnMainActivity extends Activity {
             renderAuth(null);
         }
         checkUpdatesInBackground();
+    }
+
+    private int resolveFallbackStatusBarHeight() {
+        int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return resId > 0 ? getResources().getDimensionPixelSize(resId) : JnUi.dp(this, 24);
+    }
+
+    private int getSafeTopPx() {
+        return Math.max(insetTop, JnUi.dp(this, 20));
+    }
+
+    private int getSafeBottomPx() {
+        return insetBottom;
     }
 
     @Override
@@ -233,23 +266,26 @@ public class JnMainActivity extends Activity {
         rootFrame = new FrameLayout(this);
         rootFrame.setBackgroundColor(getResources().getColor(R.color.jn_bg));
 
-        LinearLayout shell = new LinearLayout(this);
-        shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setFitsSystemWindows(true);
+        rootShell = new LinearLayout(this);
+        rootShell.setOrientation(LinearLayout.VERTICAL);
 
         contentHost = new FrameLayout(this);
-        shell.addView(contentHost, new LinearLayout.LayoutParams(
+        rootShell.addView(contentHost, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        bottomNav = new LinearLayout(this);
-        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
-        bottomNav.setBackgroundColor(0xFF10101B);
-        bottomNav.setPadding(JnUi.dp(this, 8), JnUi.dp(this, 6), JnUi.dp(this, 8), JnUi.dp(this, 8));
-        bottomNav.setVisibility(View.GONE);
+        bottomNavWrap = new LinearLayout(this);
+        bottomNavWrap.setOrientation(LinearLayout.VERTICAL);
+        bottomNavWrap.setBackgroundColor(0xFF0E0E18);
+        bottomNavWrap.setVisibility(View.GONE);
 
         View navDivider = new View(this);
         navDivider.setBackgroundColor(0xFF22243A);
-        shell.addView(navDivider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, JnUi.dp(this, 1)));
+        bottomNavWrap.addView(navDivider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, JnUi.dp(this, 1)));
+
+        bottomNav = new LinearLayout(this);
+        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNav.setPadding(JnUi.dp(this, 8), JnUi.dp(this, 7), JnUi.dp(this, 8), JnUi.dp(this, 9));
 
         String[] labels = {"Início", "Horas", "Extrato", "Ajustes"};
         int[] icons = {R.drawable.ic_jn_home, R.drawable.ic_jn_bolt, R.drawable.ic_jn_history, R.drawable.ic_jn_settings};
@@ -269,12 +305,12 @@ public class JnMainActivity extends Activity {
             iv.setImageResource(icons[i]);
             int icoSz = JnUi.dp(this, 20);
             pill.addView(iv, new LinearLayout.LayoutParams(icoSz, icoSz));
-            tabItem.addView(pill, new LinearLayout.LayoutParams(JnUi.dp(this, 50), JnUi.dp(this, 28)));
+            tabItem.addView(pill, new LinearLayout.LayoutParams(JnUi.dp(this, 52), JnUi.dp(this, 28)));
 
             TextView lbl = new TextView(this);
             lbl.setText(labels[i]);
             lbl.setGravity(Gravity.CENTER);
-            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             lbl.setPadding(0, JnUi.dp(this, 2), 0, 0);
             tabItem.addView(lbl);
 
@@ -283,11 +319,52 @@ public class JnMainActivity extends Activity {
             navIcons[i] = iv;
             navPills[i] = pill;
         }
-        shell.addView(bottomNav, new LinearLayout.LayoutParams(
+        bottomNavWrap.addView(bottomNav, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        rootShell.addView(bottomNavWrap, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        rootFrame.addView(shell, new FrameLayout.LayoutParams(
+        rootFrame.addView(rootShell, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            rootFrame.setOnApplyWindowInsetsListener((v, insets) -> {
+                int newTop;
+                int newBottom;
+                int newIme = 0;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    android.graphics.Insets sys = insets.getInsets(WindowInsets.Type.systemBars());
+                    android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                    newTop = sys.top;
+                    newBottom = sys.bottom;
+                    newIme = ime.bottom;
+                } else {
+                    newTop = insets.getSystemWindowInsetTop();
+                    newBottom = insets.getSystemWindowInsetBottom();
+                }
+                boolean changed = !insetsApplied || newTop != insetTop || newBottom != insetBottom;
+                insetTop = newTop;
+                insetBottom = newBottom;
+                insetImeBottom = newIme;
+                insetsApplied = true;
+
+                bottomNavWrap.setPadding(0, 0, 0, insetBottom);
+                int keyboardExtra = Math.max(0, insetImeBottom - (bottomNavWrap.getVisibility() == View.VISIBLE ? insetBottom : 0));
+                rootShell.setPadding(0, 0, 0, keyboardExtra);
+
+                if (changed) {
+                    ui.post(() -> {
+                        if (meState != null) {
+                            renderCurrentTab();
+                        } else if (inAuthScreen) {
+                            renderAuth(currentAuthError);
+                        }
+                    });
+                }
+                return insets;
+            });
+        }
+
         setContentView(rootFrame);
     }
 
@@ -367,7 +444,8 @@ public class JnMainActivity extends Activity {
     }
 
     private void showLoading(String message) {
-        bottomNav.setVisibility(View.GONE);
+        inAuthScreen = false;
+        bottomNavWrap.setVisibility(View.GONE);
         contentHost.removeAllViews();
 
         LinearLayout box = new LinearLayout(this);
@@ -412,7 +490,7 @@ public class JnMainActivity extends Activity {
                             launchedTicketId = -1;
                         }
                     }
-                    bottomNav.setVisibility(View.VISIBLE);
+                    bottomNavWrap.setVisibility(View.VISIBLE);
                     updateNavHighlight();
                     renderCurrentTab();
 
@@ -458,80 +536,127 @@ public class JnMainActivity extends Activity {
     // ==================== TELA DE AUTENTICACAO ====================
 
     private void renderAuth(String errorMsg) {
-        bottomNav.setVisibility(View.GONE);
+        inAuthScreen = true;
+        currentAuthError = errorMsg;
+        bottomNavWrap.setVisibility(View.GONE);
         contentHost.removeAllViews();
+
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int heroH = Math.max(JnUi.dp(this, 360), (int) (screenH * 0.60f));
 
         FrameLayout authLayer = new FrameLayout(this);
         authLayer.setBackgroundColor(getResources().getColor(R.color.jn_bg));
 
-        // Arte GTA VI cinematica no topo com degrade suave para o fundo escuro
-        int heroH = JnUi.dp(this, 320);
+        // Poster GTA VI em tela cheia no topo (Jason & Lucia 100% visiveis, sem nada sobre os rostos)
         ImageView bgArt = new ImageView(this);
         bgArt.setImageResource(R.drawable.jn_auth_bg);
         bgArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        bgArt.setAlpha(0.58f);
         authLayer.addView(bgArt, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heroH));
 
-        View bgScrim = new View(this);
-        bgScrim.setBackground(new GradientDrawable(
+        // Vinheta superior suave apenas atras da status bar e marca
+        View topFade = new View(this);
+        topFade.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x4009090D, 0xB809090D, 0xFF09090D}));
-        authLayer.addView(bgScrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heroH + JnUi.dp(this, 24)));
+                new int[]{0x9909090D, 0x3309090D, 0x0009090D}));
+        authLayer.addView(topFade, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, getSafeTopPx() + JnUi.dp(this, 96)));
+
+        // Dissolve inferior cinematografico da imagem para o fundo escuro
+        int bottomFadeH = (int) (heroH * 0.52f);
+        View bottomFade = new View(this);
+        bottomFade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x0009090D, 0xA809090D, 0xFF09090D}));
+        FrameLayout.LayoutParams lpBf = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bottomFadeH);
+        lpBf.topMargin = heroH - bottomFadeH + JnUi.dp(this, 2);
+        authLayer.addView(bottomFade, lpBf);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setGravity(Gravity.CENTER_HORIZONTAL);
-        int pad = JnUi.dp(this, 20);
-        wrap.setPadding(pad, JnUi.dp(this, 42), pad, JnUi.dp(this, 32));
 
-        // Cabecalho da marca centralizado sobre a arte
+        // Barra superior limpa (marca apenas na esquerda — rosto do Jason 100% livre na direita!)
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(JnUi.dp(this, 20), getSafeTopPx() + JnUi.dp(this, 12), JnUi.dp(this, 20), JnUi.dp(this, 10));
+
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.jn_logo);
-        LinearLayout.LayoutParams lpLogo = new LinearLayout.LayoutParams(JnUi.dp(this, 56), JnUi.dp(this, 56));
-        lpLogo.bottomMargin = JnUi.dp(this, 10);
-        wrap.addView(logo, lpLogo);
+        topBar.addView(logo, new LinearLayout.LayoutParams(JnUi.dp(this, 36), JnUi.dp(this, 36)));
 
-        TextView brandTitle = JnUi.text(this, "Joga Nuvem", 26f, R.color.jn_text, true);
-        brandTitle.setGravity(Gravity.CENTER);
-        wrap.addView(brandTitle);
+        TextView brandTxt = JnUi.text(this, "Joga Nuvem", 19f, R.color.jn_white, true);
+        brandTxt.setPadding(JnUi.dp(this, 10), 0, 0, 0);
+        topBar.addView(brandTxt, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wrap.addView(topBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView brandSub = JnUi.text(this, "Grand Theft Auto VI na nuvem", 13.5f, R.color.jn_c1, true);
-        brandSub.setGravity(Gravity.CENTER);
-        wrap.addView(brandSub, JnUi.lpMatchWrap(2, 12, this));
+        // Janela aberta elastica que mostra Jason & Lucia inteiros e ancora o painel embaixo (zero vazio preto!)
+        View heroWindow = new View(this);
+        int minHeroGap = Math.max(JnUi.dp(this, 150), (int) (screenH * 0.23f));
+        heroWindow.setMinimumHeight(minHeroGap);
+        wrap.addView(heroWindow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Chips de destaque
-        LinearLayout featRow = new LinearLayout(this);
-        featRow.setOrientation(LinearLayout.HORIZONTAL);
-        featRow.setGravity(Gravity.CENTER);
-        TextView b1 = JnUi.glassBadge(this, "RTX 5080 · 60 FPS", 0xFFF5F7FB, 0xFF34D399);
-        TextView b2 = JnUi.glassBadge(this, "Controle & Touch", 0xFFF5F7FB, 0xFFFF5C8A);
-        LinearLayout.LayoutParams lpB1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lpB1.rightMargin = JnUi.dp(this, 8);
-        featRow.addView(b1, lpB1);
-        featRow.addView(b2);
-        wrap.addView(featRow, JnUi.lpMatchWrap(0, 22, this));
+        // Painel inferior estilo Bottom Sheet de vidro fosco ancorado na base da tela (borda apenas no topo)
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        float r = JnUi.dp(this, 28);
+        float[] topRadii = new float[]{r, r, r, r, 0, 0, 0, 0};
+        GradientDrawable sheetRim = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0x55FFB867, 0x66FF5C8A, 0x558B5CF6});
+        sheetRim.setCornerRadii(topRadii);
+        GradientDrawable sheetFill = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xF7151424, 0xFF0E0E18});
+        sheetFill.setCornerRadii(topRadii);
+        LayerDrawable sheetBg = new LayerDrawable(new Drawable[]{sheetRim, sheetFill});
+        sheetBg.setLayerInset(1, 0, JnUi.dp(this, 1), 0, 0);
+        sheet.setBackground(sheetBg);
+        int spH = JnUi.dp(this, 22);
+        sheet.setPadding(spH, JnUi.dp(this, 12), spH, getSafeBottomPx() + JnUi.dp(this, 22));
 
-        // Card vidro fosco do formulario
-        LinearLayout card = JnUi.card(this, true);
+        // Alca sutil de Bottom Sheet
+        View handle = new View(this);
+        handle.setBackground(JnUi.roundRect(0x38FFFFFF, 0, 0, JnUi.dp(this, 999)));
+        LinearLayout.LayoutParams lpHandle = new LinearLayout.LayoutParams(JnUi.dp(this, 38), JnUi.dp(this, 4));
+        lpHandle.gravity = Gravity.CENTER_HORIZONTAL;
+        lpHandle.bottomMargin = JnUi.dp(this, 14);
+        sheet.addView(handle, lpHandle);
 
-        // Seletor segmentado moderno (Entrar | Criar conta)
+        // Cabecalho do sheet: Eyebrow + badge RTX 5080 (fora dos rostos!)
+        LinearLayout sheetEyebrowRow = new LinearLayout(this);
+        sheetEyebrowRow.setOrientation(LinearLayout.HORIZONTAL);
+        sheetEyebrowRow.setGravity(Gravity.CENTER_VERTICAL);
+        sheetEyebrowRow.addView(JnUi.eyebrow(this, "GTA VI na nuvem"),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sheetEyebrowRow.addView(JnUi.glassBadge(this, "● RTX 5080 · 60 FPS", 0xFF34D399, 0xFF34D399));
+        sheet.addView(sheetEyebrowRow, JnUi.lpMatchWrap(0, 4, this));
+
+        sheet.addView(JnUi.text(this,
+                signupMode ? "Crie sua conta grátis" : "Entre e jogue em segundos",
+                23f, R.color.jn_white, true), JnUi.lpMatchWrap(2, 16, this));
+
+        // Seletor segmentado (Entrar | Criar conta)
         LinearLayout segTrack = new LinearLayout(this);
         segTrack.setOrientation(LinearLayout.HORIZONTAL);
-        segTrack.setBackground(JnUi.roundRect(0xFF0C0C16, 0xFF23253B, JnUi.dp(this, 1), JnUi.dp(this, 14)));
+        segTrack.setBackground(JnUi.roundRect(0xFF0A0A12, 0xFF24263C, JnUi.dp(this, 1), JnUi.dp(this, 14)));
         int sp = JnUi.dp(this, 4);
         segTrack.setPadding(sp, sp, sp, sp);
 
         final EditText etEmail = JnUi.input(this, "voce@exemplo.com",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        etEmail.setMinHeight(JnUi.dp(this, 52));
         if (!draftAuthEmail.isEmpty()) etEmail.setText(draftAuthEmail);
 
         TextView tabLogin = new TextView(this);
         tabLogin.setText("Entrar");
         tabLogin.setGravity(Gravity.CENTER);
-        tabLogin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tabLogin.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tabLogin.setTypeface(signupMode ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
         tabLogin.setTextColor(signupMode ? 0xFF8F99B5 : 0xFFF5F7FB);
         tabLogin.setPadding(0, JnUi.dp(this, 11), 0, JnUi.dp(this, 11));
@@ -547,7 +672,7 @@ public class JnMainActivity extends Activity {
         TextView tabSignup = new TextView(this);
         tabSignup.setText("Criar conta");
         tabSignup.setGravity(Gravity.CENTER);
-        tabSignup.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        tabSignup.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tabSignup.setTypeface(signupMode ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         tabSignup.setTextColor(signupMode ? 0xFFF5F7FB : 0xFF8F99B5);
         tabSignup.setPadding(0, JnUi.dp(this, 11), 0, JnUi.dp(this, 11));
@@ -562,24 +687,25 @@ public class JnMainActivity extends Activity {
 
         segTrack.addView(tabLogin, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         segTrack.addView(tabSignup, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.addView(segTrack, JnUi.lpMatchWrap(0, 18, this));
+        sheet.addView(segTrack, JnUi.lpMatchWrap(0, 18, this));
 
-        card.addView(JnUi.text(this, "E-mail", 12.5f, R.color.jn_text_2, true), JnUi.lpMatchWrap(0, 6, this));
-        card.addView(etEmail, JnUi.lpMatchWrap(0, 14, this));
+        sheet.addView(JnUi.text(this, "E-mail", 13f, R.color.jn_text_2, true), JnUi.lpMatchWrap(0, 6, this));
+        sheet.addView(etEmail, JnUi.lpMatchWrap(0, 14, this));
 
         LinearLayout passLabelRow = new LinearLayout(this);
         passLabelRow.setOrientation(LinearLayout.HORIZONTAL);
         passLabelRow.setGravity(Gravity.CENTER_VERTICAL);
-        passLabelRow.addView(JnUi.text(this, "Senha", 12.5f, R.color.jn_text_2, true),
+        passLabelRow.addView(JnUi.text(this, "Senha", 13f, R.color.jn_text_2, true),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView togglePass = JnUi.text(this, passwordVisible ? "Ocultar" : "Mostrar",
-                12f, R.color.jn_c1, true);
+                12.5f, R.color.jn_c1, true);
         passLabelRow.addView(togglePass);
-        card.addView(passLabelRow, JnUi.lpMatchWrap(0, 6, this));
+        sheet.addView(passLabelRow, JnUi.lpMatchWrap(0, 6, this));
 
         final EditText etPass = JnUi.input(this, signupMode ? "Mínimo 8 caracteres" : "Sua senha",
                 JnUi.passwordInputType(passwordVisible));
-        card.addView(etPass, JnUi.lpMatchWrap(0, 10, this));
+        etPass.setMinHeight(JnUi.dp(this, 52));
+        sheet.addView(etPass, JnUi.lpMatchWrap(0, 12, this));
 
         togglePass.setOnClickListener(v -> {
             passwordVisible = !passwordVisible;
@@ -594,7 +720,7 @@ public class JnMainActivity extends Activity {
             cbTerms.setText("Li e aceito os Termos de Uso e a Política de Privacidade");
             cbTerms.setTextColor(getResources().getColor(R.color.jn_text_2));
             cbTerms.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            card.addView(cbTerms, JnUi.lpMatchWrap(2, 6, this));
+            sheet.addView(cbTerms, JnUi.lpMatchWrap(2, 6, this));
 
             LinearLayout legalLinks = new LinearLayout(this);
             legalLinks.setOrientation(LinearLayout.HORIZONTAL);
@@ -606,15 +732,19 @@ public class JnMainActivity extends Activity {
             lkPriv.setOnClickListener(v -> JnUi.openUrl(this, api.getBaseUrl() + "/privacidade"));
             legalLinks.addView(lkTerms);
             legalLinks.addView(lkPriv);
-            card.addView(legalLinks);
+            sheet.addView(legalLinks);
         }
 
+        // Banner estilizado de erro (so aparece quando houver mensagem)
         final TextView tvErr = JnUi.text(this, errorMsg != null ? errorMsg : "", 13f, R.color.jn_err, false);
+        tvErr.setBackground(JnUi.roundRect(0x24F87171, 0x66F87171, JnUi.dp(this, 1), JnUi.dp(this, 12)));
+        tvErr.setPadding(JnUi.dp(this, 12), JnUi.dp(this, 10), JnUi.dp(this, 12), JnUi.dp(this, 10));
         tvErr.setVisibility(errorMsg != null && !errorMsg.isEmpty() ? View.VISIBLE : View.GONE);
-        card.addView(tvErr, JnUi.lpMatchWrap(4, 10, this));
+        sheet.addView(tvErr, JnUi.lpMatchWrap(2, 12, this));
 
         final Button btnSubmit = JnUi.brandButton(this, signupMode ? "Criar conta grátis" : "Entrar na conta");
-        btnSubmit.setMinHeight(JnUi.dp(this, 52));
+        btnSubmit.setMinHeight(JnUi.dp(this, 54));
+        btnSubmit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         btnSubmit.setOnClickListener(v -> {
             String email = etEmail.getText().toString().trim();
             String pass = etPass.getText().toString();
@@ -666,27 +796,34 @@ public class JnMainActivity extends Activity {
                 }
             });
         });
-        card.addView(btnSubmit, JnUi.lpMatchWrap(4, 12, this));
+        sheet.addView(btnSubmit, JnUi.lpMatchWrap(4, 14, this));
 
         if (!signupMode) {
-            TextView forgot = JnUi.text(this, "Esqueci minha senha", 13f, R.color.jn_text_2, false);
+            TextView forgot = JnUi.text(this, "Esqueci minha senha", 13.5f, R.color.jn_text_2, true);
             forgot.setGravity(Gravity.CENTER);
-            forgot.setPadding(0, JnUi.dp(this, 6), 0, JnUi.dp(this, 2));
+            forgot.setPadding(0, JnUi.dp(this, 6), 0, JnUi.dp(this, 10));
             forgot.setOnClickListener(v -> JnUi.openUrl(this, api.getBaseUrl() + "/esqueci"));
-            card.addView(forgot, JnUi.lpMatchWrap(0, 0, this));
+            sheet.addView(forgot, JnUi.lpMatchWrap(0, 4, this));
         }
 
-        wrap.addView(card, JnUi.lpMatchWrap(0, 18, this));
+        // Rodape sutil dentro do sheet
+        View sep = new View(this);
+        sep.setBackgroundColor(0xFF202236);
+        sheet.addView(sep, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, JnUi.dp(this, 1)));
 
         LinearLayout footRow = new LinearLayout(this);
         footRow.setOrientation(LinearLayout.HORIZONTAL);
         footRow.setGravity(Gravity.CENTER);
-        footRow.addView(JnUi.tintedIcon(this, R.drawable.ic_jn_gamepad, 16, 0xFF7B85A3));
+        footRow.setPadding(0, JnUi.dp(this, 14), 0, 0);
+        footRow.addView(JnUi.tintedIcon(this, R.drawable.ic_jn_gamepad, 16, 0xFFFFB867));
         TextView note = JnUi.text(this,
-                "  Touch na tela ou controles Xbox, DualSense e USB-OTG",
-                12f, R.color.jn_text_3, false);
+                "  Touch na tela · Xbox, DualSense e USB-OTG",
+                12f, R.color.jn_text_2, false);
         footRow.addView(note);
-        wrap.addView(footRow);
+        sheet.addView(footRow);
+
+        wrap.addView(sheet, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         scroll.addView(wrap);
         authLayer.addView(scroll, new FrameLayout.LayoutParams(
@@ -699,30 +836,36 @@ public class JnMainActivity extends Activity {
 
     private void renderCurrentTab() {
         if (meState == null) return;
+        inAuthScreen = false;
+        currentAuthError = null;
         tvSessionCountdown = null;
         tvPixCountdown = null;
         contentHost.removeAllViews();
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        int p = JnUi.dp(this, 18);
-        body.setPadding(p, JnUi.dp(this, 16), p, JnUi.dp(this, 28));
 
-        switch (currentTab) {
-            case TAB_HOME:
-                buildHomeTab(body);
-                break;
-            case TAB_BUY:
-                buildBuyTab(body);
-                break;
-            case TAB_HISTORY:
-                buildHistoryTab(body);
-                break;
-            case TAB_SETTINGS:
-                buildSettingsTab(body);
-                break;
+        if (currentTab == TAB_HOME) {
+            // Home usa hero full-bleed ate o topo da status bar
+            body.setPadding(0, 0, 0, JnUi.dp(this, 24));
+            buildHomeTab(body);
+        } else {
+            int p = JnUi.dp(this, 18);
+            body.setPadding(p, getSafeTopPx() + JnUi.dp(this, 18), p, JnUi.dp(this, 28));
+            switch (currentTab) {
+                case TAB_BUY:
+                    buildBuyTab(body);
+                    break;
+                case TAB_HISTORY:
+                    buildHistoryTab(body);
+                    break;
+                case TAB_SETTINGS:
+                    buildSettingsTab(body);
+                    break;
+            }
         }
 
         scroll.addView(body);
@@ -733,10 +876,18 @@ public class JnMainActivity extends Activity {
     // ---------- ABA INICIO ----------
 
     private void buildHomeTab(LinearLayout root) {
-        // Barra superior compacta: marca + pill de saldo + botao atualizar circular
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        boolean hasHours = meState.balance > 0;
+        boolean padAttached = JnStreamLauncher.hasPhysicalGamepad(this);
+        boolean wifiOk = prefs.isOnUnmeteredWifi();
+        boolean hasActiveSess = sessionState != null && sessionState.id != null
+                && !"idle".equals(sessionState.state);
+
+        // 1. BARRA SUPERIOR LIMPA (fora da arte — zero sobreposicao nos rostos de Jason & Lucia!)
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(JnUi.dp(this, 18), getSafeTopPx() + JnUi.dp(this, 10), JnUi.dp(this, 18), JnUi.dp(this, 12));
 
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.jn_logo);
@@ -745,46 +896,48 @@ public class JnMainActivity extends Activity {
         LinearLayout topTxt = new LinearLayout(this);
         topTxt.setOrientation(LinearLayout.VERTICAL);
         topTxt.setPadding(JnUi.dp(this, 10), 0, JnUi.dp(this, 8), 0);
-        topTxt.addView(JnUi.text(this, "Joga Nuvem", 17f, R.color.jn_text, true));
+        topTxt.addView(JnUi.text(this, "Joga Nuvem", 17f, R.color.jn_white, true));
         TextView tvMail = JnUi.text(this, meState.email, 11.5f, R.color.jn_text_2, false);
         tvMail.setSingleLine(true);
         tvMail.setEllipsize(TextUtils.TruncateAt.END);
         topTxt.addView(tvMail);
         top.addView(topTxt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // Pill interativo de saldo (tocar leva direto para comprar horas)
-        boolean hasHours = meState.balance > 0;
         LinearLayout balPill = new LinearLayout(this);
         balPill.setOrientation(LinearLayout.HORIZONTAL);
         balPill.setGravity(Gravity.CENTER_VERTICAL);
         balPill.setBackground(JnUi.roundRect(
-                hasHours ? 0x2034D399 : 0x24FBBF24,
-                hasHours ? 0x6634D399 : 0x66FBBF24,
+                0xFF141524,
+                hasHours ? 0x8034D399 : 0x80FBBF24,
                 JnUi.dp(this, 1), JnUi.dp(this, 999)));
-        balPill.setPadding(JnUi.dp(this, 10), JnUi.dp(this, 6), JnUi.dp(this, 10), JnUi.dp(this, 6));
+        balPill.setPadding(JnUi.dp(this, 11), JnUi.dp(this, 7), JnUi.dp(this, 11), JnUi.dp(this, 7));
         balPill.setClickable(true);
         balPill.setOnClickListener(v -> selectTab(TAB_BUY));
         balPill.addView(JnUi.tintedIcon(this, R.drawable.ic_jn_bolt, 14, hasHours ? 0xFF34D399 : 0xFFFBBF24));
-        TextView tvBalShort = JnUi.text(this, " " + JnFormat.balanceText(meState.balance),
-                12.5f, hasHours ? R.color.jn_text : R.color.jn_warn, true);
-        balPill.addView(tvBalShort);
+        balPill.addView(JnUi.text(this, " " + JnFormat.balanceText(meState.balance),
+                12.5f, hasHours ? R.color.jn_white : R.color.jn_warn, true));
         LinearLayout.LayoutParams lpBal = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lpBal.rightMargin = JnUi.dp(this, 8);
         top.addView(balPill, lpBal);
 
-        // Botao circular de atualizar
         LinearLayout btnRef = new LinearLayout(this);
         btnRef.setGravity(Gravity.CENTER);
-        btnRef.setBackground(JnUi.roundRect(0xFF171726, 0xFF2B2D45, JnUi.dp(this, 1), JnUi.dp(this, 999)));
+        btnRef.setBackground(JnUi.roundRect(0xFF141524, 0xFF2B2D45, JnUi.dp(this, 1), JnUi.dp(this, 999)));
         btnRef.setClickable(true);
         btnRef.setOnClickListener(v -> refreshAll(false));
-        btnRef.addView(JnUi.tintedIcon(this, R.drawable.ic_jn_refresh, 17, 0xFFC5CCE0));
+        btnRef.addView(JnUi.tintedIcon(this, R.drawable.ic_jn_refresh, 17, 0xFFF5F7FB));
         int refSz = JnUi.dp(this, 36);
         top.addView(btnRef, new LinearLayout.LayoutParams(refSz, refSz));
-        root.addView(top, JnUi.lpMatchWrap(0, 16, this));
+        root.addView(top, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Banner de atualizacao APK
+        // 2. CORPO PRINCIPAL (padding lateral 18dp)
+        LinearLayout deck = new LinearLayout(this);
+        deck.setOrientation(LinearLayout.VERTICAL);
+        deck.setPadding(JnUi.dp(this, 18), JnUi.dp(this, 2), JnUi.dp(this, 18), 0);
+
+        // Banner de atualizacao APK (se houver)
         if (latestRelease != null && latestRelease.versionCode > BuildConfig.VERSION_CODE) {
             LinearLayout upd = JnUi.card(this, true);
             upd.addView(JnUi.eyebrow(this, "Nova versão disponível"));
@@ -793,120 +946,120 @@ public class JnMainActivity extends Activity {
             Button btnUpd = JnUi.brandButton(this, "Baixar atualização");
             btnUpd.setOnClickListener(v -> JnUi.openUrl(this, api.getBaseUrl() + "/download/" + latestRelease.apk));
             upd.addView(btnUpd, JnUi.lpMatchWrap(0, 0, this));
-            root.addView(upd, JnUi.lpMatchWrap(0, 14, this));
+            deck.addView(upd, JnUi.lpMatchWrap(0, 14, this));
         }
 
-        // Card de sessao ativa (fila / oferta / conectando / pronta)
-        boolean hasActiveSess = sessionState != null && sessionState.id != null
-                && !"idle".equals(sessionState.state);
-        if (connectingMessage != null || hasActiveSess) {
-            buildSessionCard(root);
-        }
+        // 3. CARD HERO CINEMATOGRAFICO DO JOGO (Jason & Lucia 100% livres no topo + titulo + CTA integrado!)
+        int heroArtH = hasActiveSess || connectingMessage != null
+                ? Math.max(JnUi.dp(this, 220), (int) (screenH * 0.25f))
+                : Math.max(JnUi.dp(this, 400), (int) (screenH * 0.465f));
 
-        boolean padAttached = JnStreamLauncher.hasPhysicalGamepad(this);
-        boolean wifiOk = prefs.isOnUnmeteredWifi();
+        FrameLayout heroCard = new FrameLayout(this);
+        int heroRad = JnUi.dp(this, 24);
+        heroCard.setBackground(JnUi.roundRect(0xFF131320, 0x48FF5C8A, JnUi.dp(this, 1), heroRad));
+        JnUi.clipRounded(heroCard, heroRad);
 
-        // Card cinematografico principal GTA VI (com arte, badges flutuantes e controles rapidos)
-        if (!hasActiveSess && connectingMessage == null) {
-            LinearLayout gameCard = new LinearLayout(this);
-            gameCard.setOrientation(LinearLayout.VERTICAL);
-            gameCard.setBackgroundResource(R.drawable.jn_hero_bg);
-            JnUi.clipRounded(gameCard, JnUi.dp(this, 22));
+        ImageView heroImg = new ImageView(this);
+        heroImg.setImageResource(R.drawable.jn_card_hero);
+        heroImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroCard.addView(heroImg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, heroArtH));
 
-            // Banner visual edge-to-edge com Jason & Lucia
-            FrameLayout banner = new FrameLayout(this);
-            int bannerH = JnUi.dp(this, 218);
+        // Dissolve inferior dramatico sobre a arte
+        int scrimH = (int) (heroArtH * 0.68f);
+        View botScrim = new View(this);
+        botScrim.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x000D0D18, 0xA60D0D18, 0xF50E0E1A, 0xFF11111E}));
+        FrameLayout.LayoutParams lpScrim = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, scrimH, Gravity.BOTTOM);
+        heroCard.addView(botScrim, lpScrim);
 
-            ImageView heroImg = new ImageView(this);
-            heroImg.setImageResource(R.drawable.jn_card_hero);
-            heroImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            banner.addView(heroImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bannerH));
+        // Conteudo ancorado na base do card Hero (badges + titulo + CTA)
+        LinearLayout heroFoot = new LinearLayout(this);
+        heroFoot.setOrientation(LinearLayout.VERTICAL);
+        heroFoot.setPadding(JnUi.dp(this, 18), JnUi.dp(this, 14), JnUi.dp(this, 18), JnUi.dp(this, 18));
 
-            View scrim = new View(this);
-            scrim.setBackground(new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x2609090D, 0x5209090D, 0xF5151424}));
-            banner.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bannerH));
+        LinearLayout badgeRow = new LinearLayout(this);
+        badgeRow.setOrientation(LinearLayout.HORIZONTAL);
+        badgeRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView badgeGpu = JnUi.glassBadge(this,
+                meState.paused ? "● Em manutenção" : "● RTX 5080 · 60 FPS",
+                meState.paused ? 0xFFFBBF24 : 0xFF34D399,
+                meState.paused ? 0xFFFBBF24 : 0xFF34D399);
+        LinearLayout.LayoutParams lpBg = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpBg.rightMargin = JnUi.dp(this, 8);
+        badgeRow.addView(badgeGpu, lpBg);
+        badgeRow.addView(JnUi.glassBadge(this,
+                padAttached ? "Controle físico" : "Touch pronto",
+                0xFFF5F7FB, 0xFFFF5C8A));
+        heroFoot.addView(badgeRow, JnUi.lpMatchWrap(0, 10, this));
 
-            // Badges flutuantes no topo do banner
-            LinearLayout topBadges = new LinearLayout(this);
-            topBadges.setOrientation(LinearLayout.HORIZONTAL);
-            topBadges.setGravity(Gravity.CENTER_VERTICAL);
-            int bm = JnUi.dp(this, 14);
-            topBadges.setPadding(bm, bm, bm, 0);
+        heroFoot.addView(JnUi.eyebrow(this, "Catálogo em destaque"));
+        heroFoot.addView(JnUi.text(this, "Grand Theft Auto VI", 29f, R.color.jn_white, true),
+                JnUi.lpMatchWrap(2, 2, this));
+        heroFoot.addView(JnUi.text(this, "Full HD 60 FPS · áudio estéreo · save exclusivo na nuvem",
+                12.5f, R.color.jn_text_2, false), JnUi.lpMatchWrap(0, hasActiveSess || connectingMessage != null ? 0 : 14, this));
 
-            TextView badgeGpu = JnUi.glassBadge(this,
-                    meState.paused ? "● Em manutenção" : "● RTX 5080 · 60 FPS",
-                    meState.paused ? 0xFFFBBF24 : 0xFF34D399,
-                    meState.paused ? 0xFFFBBF24 : 0xFF34D399);
-            topBadges.addView(badgeGpu);
-
-            View gap = new View(this);
-            topBadges.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
-
-            TextView badgePad = JnUi.glassBadge(this,
-                    padAttached ? "Controle físico" : "Touch pronto",
-                    0xFFF5F7FB, 0xFFFF5C8A);
-            topBadges.addView(badgePad);
-            banner.addView(topBadges, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-            // Titulo sobreposto na base do banner
-            LinearLayout titleOverlay = new LinearLayout(this);
-            titleOverlay.setOrientation(LinearLayout.VERTICAL);
-            titleOverlay.setPadding(JnUi.dp(this, 18), 0, JnUi.dp(this, 18), JnUi.dp(this, 14));
-            titleOverlay.addView(JnUi.eyebrow(this, "Catálogo em destaque"));
-            titleOverlay.addView(JnUi.text(this, "Grand Theft Auto VI", 25f, R.color.jn_white, true),
-                    JnUi.lpMatchWrap(2, 2, this));
-            titleOverlay.addView(JnUi.text(this, "Full HD · áudio estéreo · save automático na nuvem",
-                    12.5f, R.color.jn_text_2, false));
-            banner.addView(titleOverlay, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-
-            gameCard.addView(banner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, bannerH));
-
-            // Corpo de controles rapidos + CTA principal
-            LinearLayout cardBody = new LinearLayout(this);
-            cardBody.setOrientation(LinearLayout.VERTICAL);
-            cardBody.setPadding(JnUi.dp(this, 16), JnUi.dp(this, 12), JnUi.dp(this, 16), JnUi.dp(this, 16));
-
-            // 2 tiles rapidos clicaveis (Qualidade | Controle)
-            LinearLayout quickGrid = new LinearLayout(this);
-            quickGrid.setOrientation(LinearLayout.HORIZONTAL);
-
-            LinearLayout tileQual = buildQuickTile("QUALIDADE", qualityLabel(prefs.getQualityPreset()), v -> showQualityPicker());
-            LinearLayout.LayoutParams lpQ = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lpQ.rightMargin = JnUi.dp(this, 8);
-            quickGrid.addView(tileQual, lpQ);
-
-            LinearLayout tileOsc = buildQuickTile("CONTROLE", oscLabel(prefs.getOscMode()), v -> showOscPicker());
-            LinearLayout.LayoutParams lpO = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lpO.leftMargin = JnUi.dp(this, 2);
-            quickGrid.addView(tileOsc, lpO);
-            cardBody.addView(quickGrid, JnUi.lpMatchWrap(0, 14, this));
-
+        if (connectingMessage == null && !hasActiveSess) {
             if (meState.paused) {
-                cardBody.addView(JnUi.text(this, "Serviço temporariamente em manutenção. Volte em instantes.",
-                        13f, R.color.jn_warn, true), JnUi.lpMatchWrap(0, 10, this));
+                TextView tvMaint = JnUi.text(this, "Serviço temporariamente em manutenção. Volte em instantes.",
+                        12.5f, R.color.jn_warn, true);
+                tvMaint.setBackground(JnUi.roundRect(0x28FBBF24, 0x66FBBF24, JnUi.dp(this, 1), JnUi.dp(this, 12)));
+                tvMaint.setPadding(JnUi.dp(this, 12), JnUi.dp(this, 9), JnUi.dp(this, 12), JnUi.dp(this, 9));
+                heroFoot.addView(tvMaint, JnUi.lpMatchWrap(0, 10, this));
             }
-
             if (hasHours) {
                 Button btnPlay = JnUi.brandIconButton(this, "Jogar GTA VI agora", R.drawable.ic_jn_play);
+                btnPlay.setMinHeight(JnUi.dp(this, 54));
+                btnPlay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
                 btnPlay.setEnabled(!meState.paused);
                 btnPlay.setAlpha(meState.paused ? 0.5f : 1f);
                 btnPlay.setOnClickListener(v -> onPlayClicked());
-                cardBody.addView(btnPlay, JnUi.lpMatchWrap(0, 0, this));
+                heroFoot.addView(btnPlay, JnUi.lpMatchWrap(0, 0, this));
             } else {
                 Button btnBuyNow = JnUi.brandIconButton(this, "Comprar horas com PIX", R.drawable.ic_jn_bolt);
+                btnBuyNow.setMinHeight(JnUi.dp(this, 54));
+                btnBuyNow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
                 btnBuyNow.setOnClickListener(v -> selectTab(TAB_BUY));
-                cardBody.addView(btnBuyNow, JnUi.lpMatchWrap(0, 0, this));
+                heroFoot.addView(btnBuyNow, JnUi.lpMatchWrap(0, 0, this));
             }
-
-            gameCard.addView(cardBody);
-            root.addView(gameCard, JnUi.lpMatchWrap(0, 14, this));
         }
 
-        // Atalhos em grid 2 colunas (Horas via PIX | Ajustes & Controles)
+        heroCard.addView(heroFoot, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+
+        // Borda sutil por cima do conteudo recortado para acabamento premium
+        View heroStroke = new View(this);
+        heroStroke.setBackground(JnUi.roundRect(0x00000000, 0x52FF5C8A, JnUi.dp(this, 1), heroRad));
+        heroCard.addView(heroStroke, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, heroArtH));
+
+        deck.addView(heroCard, JnUi.lpMatchWrap(0, 14, this));
+
+        // Card de sessao ativa (quando estiver na fila, ofertado ou jogando)
+        if (connectingMessage != null || hasActiveSess) {
+            buildSessionCard(deck);
+        }
+
+        // Faixa 3 colunas de configuracao instantanea (Qualidade | Controle | Codec)
+        LinearLayout quick3 = new LinearLayout(this);
+        quick3.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout tQual = buildQuickTile("QUALIDADE", qualityLabel(prefs.getQualityPreset()), v -> showQualityPicker());
+        LinearLayout tCtrl = buildQuickTile("CONTROLE", oscLabel(prefs.getOscMode()), v -> showOscPicker());
+        LinearLayout tCod = buildQuickTile("CODEC", codecLabel(prefs.getVideoCodec()), v -> showCodecPicker());
+        LinearLayout.LayoutParams lp3a = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp3a.rightMargin = JnUi.dp(this, 8);
+        LinearLayout.LayoutParams lp3b = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp3b.rightMargin = JnUi.dp(this, 8);
+        LinearLayout.LayoutParams lp3c = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        quick3.addView(tQual, lp3a);
+        quick3.addView(tCtrl, lp3b);
+        quick3.addView(tCod, lp3c);
+        deck.addView(quick3, JnUi.lpMatchWrap(0, 14, this));
+
+        // Grade Bento 2 colunas (Adicionar horas | Extrato e uso)
         LinearLayout bentoRow = new LinearLayout(this);
         bentoRow.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -919,28 +1072,29 @@ public class JnMainActivity extends Activity {
         lpB1.rightMargin = JnUi.dp(this, 6);
         bentoRow.addView(bentoBuy, lpB1);
 
-        LinearLayout bentoPad = buildBentoAction(R.drawable.ic_jn_gamepad, 0xFF8B5CF6,
-                "Controles e vídeo", "Touch, Bluetooth e FPS", v -> selectTab(TAB_SETTINGS));
+        LinearLayout bentoHist = buildBentoAction(R.drawable.ic_jn_history, 0xFF34D399,
+                "Extrato de horas", "Compras e tempo jogado", v -> selectTab(TAB_HISTORY));
         LinearLayout.LayoutParams lpB2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lpB2.leftMargin = JnUi.dp(this, 6);
-        bentoRow.addView(bentoPad, lpB2);
-        root.addView(bentoRow, JnUi.lpMatchWrap(0, 12, this));
+        bentoRow.addView(bentoHist, lpB2);
+        deck.addView(bentoRow, JnUi.lpMatchWrap(0, 14, this));
 
-        // Faixa compacta de diagnostico de rede + codec
-        LinearLayout netBar = new LinearLayout(this);
-        netBar.setOrientation(LinearLayout.HORIZONTAL);
-        netBar.setGravity(Gravity.CENTER_VERTICAL);
-        netBar.setBackground(JnUi.roundRect(0xFF131320, 0xFF24263B, JnUi.dp(this, 1), JnUi.dp(this, 16)));
-        netBar.setPadding(JnUi.dp(this, 14), JnUi.dp(this, 12), JnUi.dp(this, 14), JnUi.dp(this, 12));
-        netBar.setClickable(true);
-        netBar.setOnClickListener(v -> showCodecPicker());
-        netBar.addView(JnUi.tintedIcon(this, R.drawable.ic_jn_wifi, 18, wifiOk ? 0xFF34D399 : 0xFFFFB867));
-        TextView tvNet = JnUi.text(this,
-                wifiOk ? "  Wi-Fi · 1080p 60 FPS pronto" : "  Rede móvel · 720p econômico",
-                12.5f, R.color.jn_text_2, false);
-        netBar.addView(tvNet, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        netBar.addView(JnUi.text(this, codecLabel(prefs.getVideoCodec()) + " ›", 12f, R.color.jn_c1, true));
-        root.addView(netBar, JnUi.lpMatchWrap(0, 0, this));
+        // Card de prontidao (controles suportados + status da rede + atalho de ajustes)
+        LinearLayout readyCard = JnUi.card(this, false);
+        readyCard.setClickable(true);
+        readyCard.setOnClickListener(v -> selectTab(TAB_SETTINGS));
+        readyCard.addView(JnUi.sectionHeader(this, R.drawable.ic_jn_gamepad, 0xFF8B5CF6,
+                padAttached ? "Controle físico pronto" : "Jogue no touch ou controle",
+                wifiOk ? "Wi-Fi estável · 1080p 60 FPS liberado" : "Rede móvel · 720p otimizado"),
+                JnUi.lpMatchWrap(0, 10, this));
+        readyCard.addView(JnUi.text(this,
+                "Suporte automático para controle virtual na tela e controles Bluetooth / USB-OTG (Xbox, DualSense, DualShock 4, Backbone e Gamesir).",
+                12.5f, R.color.jn_text_2, false), JnUi.lpMatchWrap(0, 10, this));
+        readyCard.addView(JnUi.text(this, "Ajustar vídeo, opacidade e vibração ›", 13f, R.color.jn_c1, true));
+        deck.addView(readyCard, JnUi.lpMatchWrap(0, 0, this));
+
+        root.addView(deck, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private LinearLayout buildQuickTile(String label, String value, View.OnClickListener onClick) {
@@ -1388,7 +1542,10 @@ public class JnMainActivity extends Activity {
         LinearLayout hdrCol = new LinearLayout(this);
         hdrCol.setOrientation(LinearLayout.VERTICAL);
         hdrCol.addView(JnUi.eyebrow(this, "Comprar horas · PIX"));
-        hdrCol.addView(JnUi.text(this, "Escolha um pacote", 24f, R.color.jn_text, true));
+        String buyTitle = activePix != null
+                ? "Pague com PIX"
+                : (selectedPack != null ? "Finalizar PIX" : "Escolha um pacote");
+        hdrCol.addView(JnUi.text(this, buyTitle, 24f, R.color.jn_text, true));
         topHdr.addView(hdrCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         topHdr.addView(JnUi.chip(this, JnFormat.balanceText(meState.balance), meState.balance > 0));
         root.addView(topHdr, JnUi.lpMatchWrap(0, 16, this));
@@ -1455,6 +1612,15 @@ public class JnMainActivity extends Activity {
             card.addView(btnChoose, JnUi.lpMatchWrap(0, 0, this));
             root.addView(card, JnUi.lpMatchWrap(0, 12, this));
         }
+
+        LinearLayout trust = JnUi.card(this, false);
+        trust.addView(JnUi.sectionHeader(this, R.drawable.ic_jn_shield, 0xFF34D399,
+                "Pagamento instantâneo via PIX",
+                "Sem assinatura · horas não expiram"), JnUi.lpMatchWrap(0, 8, this));
+        trust.addView(JnUi.text(this,
+                "Assim que o PIX é confirmado, suas horas caem automaticamente na conta e o tempo só desconta enquanto o GTA VI estiver rodando.",
+                12.5f, R.color.jn_text_2, false));
+        root.addView(trust, JnUi.lpMatchWrap(2, 0, this));
     }
 
     private void buildPixCheckoutForm(LinearLayout root) {
@@ -1618,7 +1784,16 @@ public class JnMainActivity extends Activity {
             renderCurrentTab();
         });
         card.addView(btnBack, JnUi.lpMatchWrap(0, 0, this));
-        root.addView(card, JnUi.lpMatchWrap(0, 12, this));
+        root.addView(card, JnUi.lpMatchWrap(0, 14, this));
+
+        LinearLayout pixInfo = JnUi.card(this, false);
+        pixInfo.addView(JnUi.sectionHeader(this, R.drawable.ic_jn_shield, 0xFF34D399,
+                "Por que pedimos seu CPF?",
+                "Exigência do Banco Central para PIX"), JnUi.lpMatchWrap(0, 8, this));
+        pixInfo.addView(JnUi.text(this,
+                "Seu CPF é usado apenas para gerar a cobrança PIX segura. Assim que o pagamento for confirmado, as horas entram automaticamente na sua conta.",
+                12.5f, R.color.jn_text_2, false));
+        root.addView(pixInfo, JnUi.lpMatchWrap(0, 0, this));
     }
 
     private void buildPixPaymentView(LinearLayout root) {
@@ -1786,6 +1961,27 @@ public class JnMainActivity extends Activity {
         hdr.addView(btnRef, new LinearLayout.LayoutParams(refSz, refSz));
         root.addView(hdr, JnUi.lpMatchWrap(0, 14, this));
 
+        // Resumo rapido de saldo no topo do extrato
+        LinearLayout sumCard = JnUi.card(this, true);
+        LinearLayout sumRow = new LinearLayout(this);
+        sumRow.setOrientation(LinearLayout.HORIZONTAL);
+        sumRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout sumLeft = new LinearLayout(this);
+        sumLeft.setOrientation(LinearLayout.VERTICAL);
+        sumLeft.addView(JnUi.eyebrow(this, "Saldo disponível"));
+        sumLeft.addView(JnUi.text(this, JnFormat.balanceText(meState.balance),
+                24f, R.color.jn_white, true), JnUi.lpMatchWrap(2, 0, this));
+        sumRow.addView(sumLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button btnAdd = JnUi.secondaryButton(this, "+ Comprar horas");
+        btnAdd.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        btnAdd.setMinHeight(JnUi.dp(this, 42));
+        btnAdd.setPadding(JnUi.dp(this, 14), JnUi.dp(this, 8), JnUi.dp(this, 14), JnUi.dp(this, 8));
+        btnAdd.setOnClickListener(v -> selectTab(TAB_BUY));
+        sumRow.addView(btnAdd, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sumCard.addView(sumRow);
+        root.addView(sumCard, JnUi.lpMatchWrap(0, 14, this));
+
         if (!historyLoaded) {
             LinearLayout card = JnUi.card(this, false);
             card.addView(JnUi.text(this, "Carregando extrato…", 14f, R.color.jn_text_2, false));
@@ -1794,7 +1990,24 @@ public class JnMainActivity extends Activity {
         }
         if (historyItems.isEmpty()) {
             LinearLayout card = JnUi.card(this, false);
-            card.addView(JnUi.text(this, "Nenhum lançamento ainda.", 14.5f, R.color.jn_text_2, false));
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout icoWrap = new LinearLayout(this);
+            icoWrap.setGravity(Gravity.CENTER);
+            icoWrap.setBackground(JnUi.roundRect(0x20FFB867, 0x44FFB867, JnUi.dp(this, 1), JnUi.dp(this, 999)));
+            icoWrap.addView(JnUi.tintedIcon(this, R.drawable.ic_jn_history, 24, 0xFFFFB867));
+            LinearLayout.LayoutParams lpIco = new LinearLayout.LayoutParams(JnUi.dp(this, 52), JnUi.dp(this, 52));
+            lpIco.bottomMargin = JnUi.dp(this, 12);
+            card.addView(icoWrap, lpIco);
+            TextView tvTitle = JnUi.text(this, "Nenhum lançamento ainda", 16.5f, R.color.jn_text, true);
+            tvTitle.setGravity(Gravity.CENTER);
+            card.addView(tvTitle, JnUi.lpMatchWrap(0, 6, this));
+            TextView tvSub = JnUi.text(this, "Suas recargas PIX e partidas de GTA VI aparecerão registradas aqui.",
+                    13f, R.color.jn_text_2, false);
+            tvSub.setGravity(Gravity.CENTER);
+            card.addView(tvSub, JnUi.lpMatchWrap(0, 16, this));
+            Button btnFirst = JnUi.brandIconButton(this, "Comprar minhas primeiras horas", R.drawable.ic_jn_bolt);
+            btnFirst.setOnClickListener(v -> selectTab(TAB_BUY));
+            card.addView(btnFirst, JnUi.lpMatchWrap(0, 0, this));
             root.addView(card);
             return;
         }
@@ -1836,7 +2049,18 @@ public class JnMainActivity extends Activity {
                         ViewGroup.LayoutParams.MATCH_PARENT, JnUi.dp(this, 1)));
             }
         }
-        root.addView(listCard);
+        root.addView(listCard, JnUi.lpMatchWrap(0, 14, this));
+
+        LinearLayout ruleCard = JnUi.card(this, false);
+        ruleCard.addView(JnUi.sectionHeader(this, R.drawable.ic_jn_shield, 0xFFFFB867,
+                "Como funciona seu saldo",
+                "Transparência em cada minuto"), JnUi.lpMatchWrap(0, 8, this));
+        ruleCard.addView(JnUi.text(this,
+                "• Desconto apenas enquanto o GTA VI está aberto na GPU.\n"
+                + "• Tempo aguardando na fila é 100% gratuito.\n"
+                + "• Suas horas nunca expiram e ficam ligadas à sua conta.",
+                12.5f, R.color.jn_text_2, false));
+        root.addView(ruleCard, JnUi.lpMatchWrap(0, 0, this));
     }
 
     // ---------- ABA AJUSTES ----------

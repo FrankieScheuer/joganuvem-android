@@ -10,8 +10,12 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ImageSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -216,11 +220,15 @@ final class JnUi {
         Drawable d = ctx.getResources().getDrawable(iconRes);
         if (d != null) {
             d = d.mutate();
-            int sz = dp(ctx, 19);
+            int sz = dp(ctx, 18);
             d.setBounds(0, 0, sz, sz);
             d.setColorFilter(0xFFFFFFFF, PorterDuff.Mode.SRC_IN);
-            b.setCompoundDrawables(d, null, null, null);
-            b.setCompoundDrawablePadding(dp(ctx, 8));
+            SpannableStringBuilder ssb = new SpannableStringBuilder("   " + label);
+            int align = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    ? ImageSpan.ALIGN_CENTER
+                    : ImageSpan.ALIGN_BASELINE;
+            ssb.setSpan(new ImageSpan(d, align), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.setText(ssb);
         }
         return b;
     }
